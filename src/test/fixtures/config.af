@@ -1,0 +1,40 @@
+.needs <std>
+.needs <asm.gs>
+import Config from "../../Config";
+import {configure_authentication, before} from "../../Auth" under auth;
+import {configure_logging} from "../../Server/Middleware/Logging" under logging;
+import {debug, info, warning, error} from "../../flat_log" under log;
+import HTTPMessage from "HTTP";
+import vector from "Collections/Vector";
+import uni_string from "uni_string";
+import {print} from "io" under io;
+
+fn main() -> int {
+    const let configured = new Config();
+    if configured.isErr() {
+        const let error = configured.unwrapErr();
+        const let text = error.render();
+        io.print(text.cstr()); io.print("\n");
+        return 1;
+    };
+    const let config = $configured.expect("Missing fixture configuration");
+    const let expected = new uni_string("integration-test-secret-32-characters-long");
+    if !config.token.equals(expected) { io.print("Unexpected fixture token\n"); return 1; };
+    auth.configure_authentication(config.token);
+    logging.configure_logging(config.logLevel);
+    const let summary = `{config.port}\n{config.maxConnections}\n{config.logLevel}\n{config.path}\nREADY\n`;
+    io.print(summary.cstr());
+    const char byte;
+    if sys_read(0, ?byte, 1) != 1 return 1;
+    const let raw = `GET /documents/check HTTP/1.1\r\nAuthorization: Bearer {config.token}\r\n\r\n`;
+    const let request = new HTTPMessage(raw, true);
+    const let metadata = new vector::<uni_string>();
+    const let verdict = auth.before(NULL, request, metadata);
+    if verdict.isSome() { io.print("Authentication snapshot changed\n"); return 1; };
+    io.print("SNAPSHOT OK\n");
+    log.debug(`fixture debug`);
+    log.info(`fixture info`);
+    log.warning(`fixture warning`);
+    log.error(`fixture error`);
+    return 0;
+};

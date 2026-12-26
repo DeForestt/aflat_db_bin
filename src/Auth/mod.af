@@ -3,7 +3,6 @@ import Server from "HTTP/Server";
 import HTTPMessage, HTTPResponse, HTTPMethod from "HTTP";
 import ErrorResponse from "../Server/ErrorResponse";
 import {shallow_json} from "../Server/Validation" under validate;
-import {envVar} from "System" under env;
 import uni_string from "uni_string";
 import vector from "Collections/Vector";
 import unordered_map from "Collections/unordered_map";
@@ -12,15 +11,29 @@ import result from "Utils/result";
 import {Some, None} from "Utils/option" under opt;
 import {accept} from "Utils/result" under res;
 
+// Snapshot the startup configuration. Changing .env while requests are in
+// flight must not change the identity authorized to read cached responses.
+class Authentication {
+    uni_string token = new uni_string("");
+    fn init() -> Self { return my; };
+};
+private mutable Authentication configuredAuthentication = NULL;
+
+export fn configure_authentication(immutable uni_string token) -> void {
+    if configuredAuthentication == NULL configuredAuthentication = new Authentication();
+    const loan Authentication settings = configuredAuthentication;
+    settings.token.copy_from(token.cstr());
+};
+
 private fn stop(const adr status, const adr reason, const adr message) -> option::<result::<HTTPResponse>> {
     return opt.Some(res.accept(new ErrorResponse(message).toResponse(status, reason)));
 };
 
 export fn before(const Server server, HTTPMessage request, const vector::<uni_string> metadata) -> option::<result::<HTTPResponse>> {
     const let supplied = request.getHeader("authorization").or(new uni_string(""));
-    const adr raw = env.envVar("AFLAT_DB_TOKEN");
-    if raw == NULL return stop("401", "Unauthorized", "Authentication required");
-    const let secret = new uni_string(raw);
+    if configuredAuthentication == NULL return stop("401", "Unauthorized", "Authentication required");
+    const loan Authentication settings = configuredAuthentication;
+    const loan uni_string secret = settings.token;
     const let expected = `Bearer {secret}`;
     mutable bool matches = supplied.len() == expected.len();
     if matches {

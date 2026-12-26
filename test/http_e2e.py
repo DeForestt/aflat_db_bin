@@ -26,6 +26,7 @@ def free_port():
 class Service:
     def __init__(self, path):
         self.path = path
+        self.cwd = Path(path).parent
         self.port = free_port()
         self.env = dict(os.environ, AFLAT_DB_TOKEN=TOKEN, AFLAT_DB_PATH=str(path),
                         AFLAT_DB_PORT=str(self.port), LOG_LEVEL="INFO")
@@ -35,7 +36,7 @@ class Service:
 
     def start(self):
         self.process = subprocess.Popen([str(ROOT / "bin/a.out")], env=self.env,
-                                        stdout=self.log, stderr=self.log)
+                                        stdout=self.log, stderr=self.log, cwd=self.cwd)
         end = time.monotonic() + 10
         while time.monotonic() < end:
             if self.process.poll() is not None:
@@ -73,6 +74,11 @@ def running(path):
     service = Service(path)
     try:
         yield service.start()
+    except Exception:
+        import sys
+        logs = os.pread(service.log.fileno(), os.fstat(service.log.fileno()).st_size, 0)
+        print(logs.decode(errors="replace"), file=sys.stderr)
+        raise
     finally:
         service.stop()
         service.log.close()
@@ -182,7 +188,7 @@ def run():
                     os.link(path, alias)
                 second = Service(alias)
                 result = subprocess.run([str(ROOT / "bin/a.out")], env=second.env,
-                                        capture_output=True, timeout=10)
+                                        capture_output=True, timeout=10, cwd=second.cwd)
                 second.log.close()
                 assert result.returncode != 0, result
                 assert b"already owned" in result.stdout, result
@@ -238,7 +244,7 @@ def run():
         corrupt = Path(directory) / "corrupt.db"
         corrupt.write_bytes(b"do not truncate me")
         service = Service(corrupt)
-        failed = subprocess.run([str(ROOT / "bin/a.out")], env=service.env, capture_output=True, timeout=10)
+        failed = subprocess.run([str(ROOT / "bin/a.out")], env=service.env, capture_output=True, timeout=10, cwd=service.cwd)
         service.log.close()
         assert failed.returncode != 0
         assert corrupt.read_bytes() == b"do not truncate me"
@@ -246,7 +252,7 @@ def run():
         corrupt.write_bytes(b"BAD" + b"\0" * 8189)
         original = corrupt.read_bytes()
         service = Service(corrupt)
-        failed = subprocess.run([str(ROOT / "bin/a.out")], env=service.env, capture_output=True, timeout=10)
+        failed = subprocess.run([str(ROOT / "bin/a.out")], env=service.env, capture_output=True, timeout=10, cwd=service.cwd)
         service.log.close()
         assert failed.returncode != 0
         assert corrupt.read_bytes() == original

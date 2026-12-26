@@ -12,6 +12,7 @@ aflat install aflat_db
 aflat install json_endpoints
 aflat install flat_log
 aflat install af_cache
+aflat install dotenv
 aflat build
 export AFLAT_DB_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export AFLAT_DB_PATH="$PWD/documents.db"
@@ -25,6 +26,14 @@ an HTTPS reverse proxy or use an SSH tunnel. The service itself does not provide
 TLS. Every document operation requires `Authorization: Bearer <token>`.
 All holders of that token have access to all documents; there are no per-user
 permissions in this version.
+
+Configuration is loaded once at startup through `dotenv`. Process environment
+variables take precedence over the `.env` file in the working directory. Copy
+[.env.example](.env.example) to `.env` and set a random `AFLAT_DB_TOKEN` before
+starting. `.env` and local variants are ignored by Git. The token, database
+path, port, connection limit and log level all use this configuration path.
+Changes to `.env` take effect after restart; authentication does not reread the
+file during requests. Keep an existing database's path unchanged when restarting.
 
 ## Logging and caching
 
@@ -140,6 +149,8 @@ not impose a deadline on a database operation already in progress.
 aflat build
 aflat test
 python3 test/http_e2e.py
+aflat -c test/config-fixture.aflat.cfg build -o ./bin/config-fixture
+python3 test/configuration_e2e.py
 ```
 
 The validation tests can also run without resolving registry requirements:
@@ -152,5 +163,7 @@ hard-link lock rejection, invalid-file preservation, authentication and limits.
 It also checks authenticated cache hits, ETag preservation, invalidation after
 updates/deletes, overlapping read/write cache fills, request logs, and omission
 of credentials and document bodies from logs.
+The configuration suite checks `.env` fallback, process overrides, validation,
+log-level selection and stable authentication after editing `.env`.
 `AFLAT_DB_MAX_CONNECTIONS` optionally bounds accepted connections for a finite
 server run; it is unset in normal use.

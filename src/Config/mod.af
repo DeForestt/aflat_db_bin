@@ -1,14 +1,18 @@
 .needs <std>
 import {resultWrapper, accept, reject} from "Utils/result" under result;
 import uni_string from "uni_string";
-import {envVar} from "System" under env;
-import {len} from "strings" under strings;
+import {getEnvVar} from "../dotenv" under env;
 import Error from "Utils/Error";
 
+private fn read_setting(const adr name) -> uni_string? {
+    const let key = new uni_string(name);
+    return env.getEnvVar(key);
+};
+
 private fn number(const adr name, const int fallback, const int maximum) -> int! {
-    const adr raw = env.envVar(name);
-    if raw == NULL return fallback;
-    const let text = new uni_string(raw);
+    const let configured = read_setting(name);
+    if configured.isNone() return fallback;
+    const let text = configured.expect("Missing numeric configuration");
     if text.len() == 0 return new Error("Empty numeric configuration");
     mutable int value = 0;
     for int i = 0; i < text.len(); i++ {
@@ -25,26 +29,34 @@ private fn number(const adr name, const int fallback, const int maximum) -> int!
 class Config {
     uni_string path = new uni_string("documents.db");
     uni_string token = new uni_string("");
+    uni_string logLevel = new uni_string("INFO");
     mutable int port = 8080;
     mutable int maxConnections = 0;
 
     fn init() -> Self! {
-        const adr path = env.envVar("AFLAT_DB_PATH");
-        if path != NULL my.path.copy_from(path);
+        const let path = read_setting("AFLAT_DB_PATH").or(new uni_string("documents.db"));
+        my.path.copy_from(path.cstr());
         if my.path.len() == 0 return new Error("AFLAT_DB_PATH cannot be empty");
-        const adr token = env.envVar("AFLAT_DB_TOKEN");
-        if token == NULL return new Error("Set AFLAT_DB_TOKEN to a random secret of 32 to 256 characters");
-        const int size = strings.len(token);
+        const let token = read_setting("AFLAT_DB_TOKEN").or(new uni_string(""));
+        const int size = token.len();
         if (size < 32) | (size > 256) return new Error("AFLAT_DB_TOKEN must have 32 to 256 characters");
-        my.token.copy_from(token);
+        my.token.copy_from(token.cstr());
         for int i = 0; i < size; i++ {
             const char c = my.token.at(i);
             if (c < '!') | (c > '~') return new Error("AFLAT_DB_TOKEN must use visible ASCII characters");
         };
         my.port = number("AFLAT_DB_PORT", 8080, 65535)!;
-        if env.envVar("AFLAT_DB_MAX_CONNECTIONS") != NULL {
+        if read_setting("AFLAT_DB_MAX_CONNECTIONS").isSome() {
             my.maxConnections = number("AFLAT_DB_MAX_CONNECTIONS", 0, 1000000)!;
         };
+        const let level = read_setting("LOG_LEVEL").or(new uni_string("INFO"));
+        mutable bool valid_level = false;
+        if level == `DEBUG` valid_level = true;
+        if level == `INFO` valid_level = true;
+        if level == `WARNING` valid_level = true;
+        if level == `ERROR` valid_level = true;
+        if !valid_level return new Error("LOG_LEVEL must be DEBUG, INFO, WARNING, or ERROR");
+        my.logLevel.copy_from(level.cstr());
         return my;
     };
 };

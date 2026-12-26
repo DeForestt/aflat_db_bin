@@ -6,6 +6,8 @@ import Server from "../Server";
 import {serve_documents} from "../Server/Transport" under transport;
 import {info, error} from "../flat_log" under log;
 import {configure_document_cache} from "../Server/Middleware/Cache" under caching;
+import {configure_logging} from "../Server/Middleware/Logging" under logging;
+import {configure_authentication} from "../Auth" under auth;
 import uni_string from "uni_string";
 
 export fn start() -> int {
@@ -17,6 +19,8 @@ export fn start() -> int {
         return 1;
     };
     const let config = $configured.expect("Missing configuration");
+    logging.configure_logging(config.logLevel);
+    auth.configure_authentication(config.token);
     const let opened = new Connection(config.path);
     if opened.isErr() {
         const let error = opened.unwrapErr();

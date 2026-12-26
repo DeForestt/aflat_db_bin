@@ -2,6 +2,21 @@
 import {hooks, DYNAMIC} from "../../flat_log/Middleware" under logger;
 import unordered_map from "Collections/unordered_map";
 import uni_string from "uni_string";
+import Logger, LogLevel from "../../flat_log/Logger";
+import {getLogger} from "../../flat_log/Logger" under logs;
+
+private fn configured_level(immutable uni_string name) -> LogLevel {
+    if name == `DEBUG` return LogLevel.Debug;
+    if name == `WARNING` return LogLevel.Warn;
+    if name == `ERROR` return LogLevel.Error;
+    return LogLevel.Info;
+};
+
+export fn configure_logging(immutable uni_string name) -> void {
+    const loan Logger instance = logs.getLogger();
+    const LogLevel selected = configured_level(name);
+    instance.level = selected;
+};
 
 export fn logging_hooks() -> unordered_map::<adr, adr> { return logger.hooks(); };
 export fn request_log_tag() -> uni_string { return logger.DYNAMIC(); };

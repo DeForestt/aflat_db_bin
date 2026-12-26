@@ -14,3 +14,10 @@ __pycache__/
 /flat_log.aflat.cfg
 /src/af_cache/
 /af_cache.aflat.cfg
+/src/dotenv/
+/dotenv.aflat.cfg
+
+# Local configuration can contain credentials.
+.env
+.env.*
+!.env.example
