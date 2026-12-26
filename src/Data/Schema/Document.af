@@ -1,0 +1,15 @@
+.needs <std>
+import TableSchema, ColumnSchema from "../../aflat_db/Schemas";
+import IndexSchema from "../../aflat_db/Index";
+import {Text, Int, Bool} from "../../aflat_db/Schemas/Types" under types;
+import vector from "Collections/Vector";
+import uni_string from "uni_string";
+
+export fn document_schema() -> TableSchema {
+    return new TableSchema(new uni_string("documents"), [
+        new ColumnSchema(new uni_string("key"), types.Text(), false),
+        new ColumnSchema(new uni_string("version"), types.Int(), false),
+        new ColumnSchema(new uni_string("deleted"), types.Bool(), false),
+        new ColumnSchema(new uni_string("body"), types.Text(), false)
+    ], new vector::<IndexSchema>());
+};

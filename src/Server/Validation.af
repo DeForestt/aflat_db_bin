@@ -1,0 +1,40 @@
+.needs <std>
+import uni_string from "uni_string";
+import JSONGuard from "./JSONGuard";
+
+export fn valid_key(immutable uni_string key) -> bool {
+    const any raw_key = key;
+    if raw_key == NULL return false;
+    if (key.len() < 1) | (key.len() > 64) return false;
+    for int i = 0; i < key.len(); i++ {
+        const char c = key.at(i);
+        const bool letter = ((c >= 'a') & (c <= 'z')) | ((c >= 'A') & (c <= 'Z'));
+        const bool digit = (c >= '0') & (c <= '9');
+        if !(letter | digit | (c == '_') | (c == '-')) return false;
+    };
+    return true;
+};
+
+// Accept one strong ETag containing a positive signed 32-bit revision.
+export fn revision(immutable uni_string tag) -> int {
+    const any raw_tag = tag;
+    if raw_tag == NULL return -1;
+    if (tag.len() < 3) | (tag.len() > 12) return -2;
+    if (tag.at(0) != '"') | (tag.at(tag.len() - 1) != '"') return -2;
+    if tag.at(1) == '0' return -2;
+    mutable int value = 0;
+    for int i = 1; i < tag.len() - 1; i++ {
+        const char c = tag.at(i);
+        if (c < '0') | (c > '9') return -2;
+        const int digit = c - '0';
+        if value > (2147483647 - digit) / 10 return -2;
+        value = value * 10 + digit;
+    };
+    return value;
+};
+
+// Validate before the json_endpoints parser allocates its entity tree.
+export fn shallow_json(immutable uni_string body) -> bool {
+    const let guard = new JSONGuard(body);
+    return guard.document();
+};

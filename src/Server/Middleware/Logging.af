@@ -1,0 +1,7 @@
+.needs <std>
+import {hooks, DYNAMIC} from "../../flat_log/Middleware" under logger;
+import unordered_map from "Collections/unordered_map";
+import uni_string from "uni_string";
+
+export fn logging_hooks() -> unordered_map::<adr, adr> { return logger.hooks(); };
+export fn request_log_tag() -> uni_string { return logger.DYNAMIC(); };

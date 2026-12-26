@@ -1,0 +1,50 @@
+.needs <std>
+import {resultWrapper, accept, reject} from "Utils/result" under result;
+import uni_string from "uni_string";
+import {envVar} from "System" under env;
+import {len} from "strings" under strings;
+import Error from "Utils/Error";
+
+private fn number(const adr name, const int fallback, const int maximum) -> int! {
+    const adr raw = env.envVar(name);
+    if raw == NULL return fallback;
+    const let text = new uni_string(raw);
+    if text.len() == 0 return new Error("Empty numeric configuration");
+    mutable int value = 0;
+    for int i = 0; i < text.len(); i++ {
+        const char c = text.at(i);
+        if (c < '0') | (c > '9') return new Error("Invalid numeric configuration");
+        const int digit = c - '0';
+        if value > (maximum - digit) / 10 return new Error("Configuration out of range");
+        value = value * 10 + digit;
+    };
+    if value == 0 return new Error("Configuration must be positive");
+    return value;
+};
+
+class Config {
+    uni_string path = new uni_string("documents.db");
+    uni_string token = new uni_string("");
+    mutable int port = 8080;
+    mutable int maxConnections = 0;
+
+    fn init() -> Self! {
+        const adr path = env.envVar("AFLAT_DB_PATH");
+        if path != NULL my.path.copy_from(path);
+        if my.path.len() == 0 return new Error("AFLAT_DB_PATH cannot be empty");
+        const adr token = env.envVar("AFLAT_DB_TOKEN");
+        if token == NULL return new Error("Set AFLAT_DB_TOKEN to a random secret of 32 to 256 characters");
+        const int size = strings.len(token);
+        if (size < 32) | (size > 256) return new Error("AFLAT_DB_TOKEN must have 32 to 256 characters");
+        my.token.copy_from(token);
+        for int i = 0; i < size; i++ {
+            const char c = my.token.at(i);
+            if (c < '!') | (c > '~') return new Error("AFLAT_DB_TOKEN must use visible ASCII characters");
+        };
+        my.port = number("AFLAT_DB_PORT", 8080, 65535)!;
+        if env.envVar("AFLAT_DB_MAX_CONNECTIONS") != NULL {
+            my.maxConnections = number("AFLAT_DB_MAX_CONNECTIONS", 0, 1000000)!;
+        };
+        return my;
+    };
+};

@@ -1,0 +1,16 @@
+bin/
+.aflat/
+.cache/
+*.db
+*.db.*
+__pycache__/
+
+# Dependencies managed by aflat install.
+/src/aflat_db/
+/aflat_db.aflat.cfg
+/src/json_endpoints/
+/json_endpoints.aflat.cfg
+/src/flat_log/
+/flat_log.aflat.cfg
+/src/af_cache/
+/af_cache.aflat.cfg

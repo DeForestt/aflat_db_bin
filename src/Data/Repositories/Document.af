@@ -1,0 +1,77 @@
+.needs <std>
+import {resultWrapper, accept, reject} from "Utils/result" under result;
+import Connection from "../../Data";
+import Document, Mutation from "../../Models/Document";
+import Row from "../../aflat_db/Row";
+import Table from "../../aflat_db/Table";
+import {Text, Int, Bool} from "../../aflat_db/DBValue" under values;
+import AsyncLock from "concurrency";
+import uni_string from "uni_string";
+import Error from "Utils/Error";
+
+class DocumentRepository {
+    private Connection connection = $connection;
+    private AsyncLock gate = new AsyncLock();
+    fn init(Connection &&connection) -> Self { return my; };
+
+    // All access shares this lock, including every await between the version
+    // check and durable write. Returned snapshots have independent ownership.
+    async fn read(immutable uni_string key) -> Document! {
+        const let guard = await my.gate.guard();
+        const let table = (await my.connection.table())!;
+        return await my.find(table, key);
+    };
+
+    private async fn find(Table table, immutable uni_string key) -> Document! {
+        mutable Document latest = new Document(key.clone(), 0, true, new uni_string("{}"));
+        const let scan = table.scan();
+        while true {
+            const let next = await scan.next();
+            if next.isNone() break;
+            const let record = next.expect("Missing document record");
+            const let stored_key = record.row.get(0)!.asText()!;
+            if !stored_key.equals(key) continue;
+            const int version = record.row.get(1)!.asInt()!;
+            const bool deleted = record.row.get(2)!.asBool()!;
+            const let body = record.row.get(3)!.asText()!;
+            if version != latest.version + 1 {
+                my.connection.poison();
+                return new Error("Invalid document revision history");
+            };
+            latest = new Document(key.clone(), version, deleted, body.clone());
+        };
+        return $latest;
+    };
+
+    // operation: 0=create, 1=replace, 2=delete. Tombstones retain revisions so
+    // deletion followed by recreation cannot make an old ETag valid again.
+    async fn mutate(immutable uni_string key, immutable uni_string body,
+                    int expected, int operation) -> Mutation! {
+        const let guard = await my.gate.guard();
+        const let table = (await my.connection.table())!;
+        const let current = (await my.find(table, key))!;
+        if operation == 0 {
+            if !current.deleted return new Mutation(412, $current);
+        } else {
+            if current.deleted return new Mutation(404, $current);
+            if current.version != expected return new Mutation(412, $current);
+        };
+        if current.version == 2147483647 return new Error("Document revision limit reached");
+        const int version = current.version + 1;
+        const bool deleted = operation == 2;
+        const let content = if deleted new uni_string("{}") else body.clone();
+        const let row = new Row([
+            values.Text(key.clone()), values.Int(version),
+            values.Bool(deleted), values.Text(content.clone())
+        ]);
+        const let inserted = await table.insert(row);
+        if inserted.isErr() {
+            my.connection.poison();
+            return new Error("Storage write failed; write outcome is uncertain");
+        };
+        const let synced = my.connection.sync()!;
+        const let document = new Document(key.clone(), version, deleted, content.clone());
+        const int status = if operation == 0 201 else 200;
+        return new Mutation(status, $document);
+    };
+};

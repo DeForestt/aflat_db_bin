@@ -1,0 +1,36 @@
+.needs <std>
+import {configure, hooks, seconds, after, invalidateAll} from "../../af_cache/http" under cache;
+import Server from "HTTP/Server";
+import HTTPMessage, HTTPResponse, HTTPMethod from "HTTP";
+import unordered_map from "Collections/unordered_map";
+import vector from "Collections/Vector";
+import uni_string from "uni_string";
+
+export fn configure_document_cache() -> void {
+    // Bound memory and cache-claim waits independently of the request limit.
+    cache.configure(1024, #1000);
+};
+
+export fn document_cache_tag() -> uni_string { return cache.seconds(#30); };
+
+private fn after_document_cache(const Server server, const HTTPMessage request,
+                              const HTTPResponse response, const vector::<uni_string> metadata) -> loan HTTPResponse {
+    cache.after(server, request, response, metadata);
+    const let code = response.getStatusCode();
+    const bool changed = (request.method != HTTPMethod.GET) &
+        ((code == `200`) | (code == `201`) | (code == `204`));
+    if changed | (code == `503`) {
+        // invalidateAll drops snapshots AND in-flight claims. A read that
+        // began before this write cannot repopulate the cache with an old
+        // snapshot: its old claim token will no longer match. Single-key
+        // invalidate() keeps stale responses and is unsuitable here.
+        cache.invalidateAll();
+    };
+    return response;
+};
+
+export fn document_cache_hooks() -> unordered_map::<adr, adr> {
+    const let hooks = cache.hooks();
+    hooks.set("afterMeta", after_document_cache);
+    return hooks;
+};

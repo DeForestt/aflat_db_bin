@@ -1,0 +1,17 @@
+.needs <std>
+import uni_string from "uni_string";
+
+// Snapshots own their strings rather than borrowing database pages.
+class Document {
+    uni_string key = $key;
+    int version = version;
+    bool deleted = deleted;
+    uni_string body = $body;
+    fn init(uni_string &&key, int version, bool deleted, uni_string &&body) -> Self { return my; };
+};
+
+class Mutation {
+    int status = status;
+    Document document = $document;
+    fn init(int status, Document &&document) -> Self { return my; };
+};

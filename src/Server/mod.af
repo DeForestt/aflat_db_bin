@@ -1,0 +1,48 @@
+.needs <std>
+.needs <server>
+import Server from "HTTP/Server" under http;
+import HTTPMessage, HTTPResponse from "HTTP";
+import GET, DELETE from "HTTP/AsyncEndpoints";
+import Post, Put from "../json_endpoints/Async";
+import DocumentBody from "../Models/Document/Request";
+import DocumentRepository from "../Data/Repositories/Document";
+import {read_document, write_document} from "./Document" under documents;
+import {hooks} from "../Auth" under auth;
+import {logging_hooks, request_log_tag} from "./Middleware/Logging" under logging;
+import {document_cache_hooks, document_cache_tag} from "./Middleware/Cache" under caching;
+import unordered_map from "Collections/unordered_map";
+import uni_string from "uni_string";
+import {accept} from "Utils/result" under res;
+
+class Server signs http.Server {
+    private loan DocumentRepository repository = repository;
+
+    fn log_requests() -> unordered_map::<adr, adr> : Middleware { return logging.logging_hooks(); };
+    fn authenticate() -> unordered_map::<adr, adr> : Middleware { return auth.hooks(); };
+    fn cache_documents() -> unordered_map::<adr, adr> : Middleware { return caching.document_cache_hooks(); };
+
+    async fn get_document(HTTPMessage message, uni_string key) -> HTTPResponse! : GET("/documents/:*", [logging.request_log_tag(), caching.document_cache_tag()]) {
+        const let repository = my.repository;
+        const let response = await documents.read_document(repository, key);
+        return res.accept($response);
+    };
+    async fn create_document(HTTPMessage message, uni_string key, DocumentBody body) -> HTTPResponse! : Post::<DocumentBody>("/documents/:*", [logging.request_log_tag()]) {
+        const let repository = my.repository;
+        const let text = message.body;
+        const let response = await documents.write_document(repository, message, key, text, 0);
+        return res.accept($response);
+    };
+    async fn replace_document(HTTPMessage message, uni_string key, DocumentBody body) -> HTTPResponse! : Put::<DocumentBody>("/documents/:*", [logging.request_log_tag()]) {
+        const let repository = my.repository;
+        const let text = message.body;
+        const let response = await documents.write_document(repository, message, key, text, 1);
+        return res.accept($response);
+    };
+    async fn delete_document(HTTPMessage message, uni_string key) -> HTTPResponse! : DELETE("/documents/:*", [logging.request_log_tag()]) {
+        const let repository = my.repository;
+        const let empty = new uni_string("{}");
+        const let response = await documents.write_document(repository, message, key, empty, 2);
+        return res.accept($response);
+    };
+    fn init(DocumentRepository repository) { return my; };
+};

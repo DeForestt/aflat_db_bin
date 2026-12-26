@@ -1,0 +1,38 @@
+.needs <std>
+.needs <test>
+import uni_string from "uni_string";
+import {describe, it, assertTrue, assertEqual, summary} from "ATest" under test;
+import {valid_key, revision, shallow_json} from "../Server/Validation" under validate;
+
+fn main() -> int {
+    test.describe("Document request boundaries", fn () {
+        test.it("rejects invalid keys and revision conditions", fn () {
+            test.assertTrue(validate.valid_key(`key_123-ABC`));
+            test.assertTrue(!validate.valid_key(`../private`));
+            test.assertTrue(!validate.valid_key(`key?x=1`));
+            test.assertTrue(!validate.valid_key(``));
+            test.assertTrue(!validate.valid_key(NULL));
+            test.assertEqual(-1, validate.revision(NULL));
+            test.assertEqual(2147483647, validate.revision(`"2147483647"`));
+            test.assertEqual(-2, validate.revision(`"2147483648"`));
+            test.assertEqual(-2, validate.revision(`"01"`));
+            test.assertEqual(-2, validate.revision(`W/"1"`));
+            test.assertEqual(-2, validate.revision(`*`));
+            test.assertEqual(-2, validate.revision(`"1", "2"`));
+        });
+        test.it("validates one complete object before deserialization", fn () {
+            test.assertTrue(validate.shallow_json(new uni_string("{\"ok\":[0,2147483647,true,false,null,\"hello\"]}")));
+            test.assertTrue(!validate.shallow_json(new uni_string("{} trailing")));
+            test.assertTrue(!validate.shallow_json(new uni_string("{} {}")));
+            test.assertTrue(!validate.shallow_json(new uni_string("{\"x\":1,}")));
+            test.assertTrue(!validate.shallow_json(new uni_string("{\"x\":[1,]}")));
+            test.assertTrue(!validate.shallow_json(new uni_string("{\"x\":01}")));
+            test.assertTrue(!validate.shallow_json(new uni_string("{\"x\":2147483648}")));
+            test.assertTrue(!validate.shallow_json(new uni_string("[]")));
+            test.assertTrue(!validate.shallow_json(new uni_string("{\"x\":-1}")));
+            test.assertTrue(!validate.shallow_json(new uni_string("{\"x\":1.5}")));
+        });
+    });
+    test.summary();
+    return 0;
+};

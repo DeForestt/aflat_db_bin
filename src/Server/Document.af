@@ -1,0 +1,54 @@
+.needs <std>
+import HTTPMessage, HTTPResponse from "HTTP";
+import uni_string from "uni_string";
+import DocumentRepository from "../Data/Repositories/Document";
+import Document from "../Models/Document";
+import DocumentBody from "../Models/Document/Request";
+import ErrorResponse from "./ErrorResponse";
+import {valid_key, revision} from "./Validation" under validate;
+
+private fn snapshot(Document document, const adr status, const adr reason) -> HTTPResponse {
+    const let response = new HTTPResponse(document.body.cstr(), status, reason);
+    const let etag = `"{document.version}"`;
+    response.addHeader("ETag", etag.cstr());
+    response.addHeader("Content-Type", "application/json; charset=utf-8");
+    response.addHeader("Cache-Control", "no-store");
+    response.addHeader("X-Content-Type-Options", "nosniff");
+    return response;
+};
+
+export async fn read_document(DocumentRepository repository, immutable uni_string key) -> HTTPResponse {
+    if !validate.valid_key(key) return new ErrorResponse("Invalid document key").toResponse("400", "Bad Request");
+    const let result = await repository.read(key);
+    if result.isErr() return new ErrorResponse("Database unavailable").toResponse("503", "Service Unavailable");
+    const let document = $result.expect("Missing document snapshot");
+    if document.deleted return new ErrorResponse("Document not found").toResponse("404", "Not Found");
+    return snapshot(document, "200", "OK");
+};
+
+export async fn write_document(DocumentRepository repository, HTTPMessage message,
+                      immutable uni_string key, immutable uni_string body, int operation) -> HTTPResponse {
+    if !validate.valid_key(key) return new ErrorResponse("Invalid document key").toResponse("400", "Bad Request");
+    mutable int expected = 0;
+    if operation == 0 {
+        const let tag = message.getHeader("if-none-match").or(new uni_string(""));
+        if !(tag == `*`) return new ErrorResponse("Create requires If-None-Match: *").toResponse("428", "Precondition Required");
+    } else {
+        const let tag = message.getHeader("if-match").or(new uni_string(""));
+        if tag.len() == 0 return new ErrorResponse("Update and delete require If-Match").toResponse("428", "Precondition Required");
+        expected = validate.revision(tag);
+        if expected < 1 return new ErrorResponse("Expected one strong revision ETag").toResponse("400", "Bad Request");
+    };
+    const let result = await repository.mutate(key, body, expected, operation);
+    if result.isErr() return new ErrorResponse("Database unavailable; a failed write may have an uncertain outcome").toResponse("503", "Service Unavailable");
+    const let mutation = $result.expect("Missing mutation result");
+    if mutation.status == 404 return new ErrorResponse("Document not found").toResponse("404", "Not Found");
+    if mutation.status == 412 return new ErrorResponse("Document precondition failed").toResponse("412", "Precondition Failed");
+    if operation == 2 {
+        const let response = new HTTPResponse("", "204", "No Content");
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    };
+    if mutation.status == 201 return snapshot(mutation.document, "201", "Created");
+    return snapshot(mutation.document, "200", "OK");
+};

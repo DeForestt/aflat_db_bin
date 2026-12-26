@@ -1,0 +1,13 @@
+.needs <std>
+import {resultWrapper, accept, reject} from "Utils/result" under result;
+import JsonSerializable from "JSON/Property";
+import JSON from "JSON";
+
+// json_endpoints constructs this only after parsing a JSON object. Store the
+// original validated request bytes, so escapes and Unicode remain unchanged.
+class DocumentBody signs JsonSerializable {
+    fn init(const JSON obj) -> Self! {
+        const let loaded = my.loadFromJSON(obj)!;
+        return my;
+    };
+};

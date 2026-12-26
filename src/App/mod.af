@@ -1,0 +1,42 @@
+.needs <std>
+import Config from "../Config";
+import Connection from "../Data";
+import DocumentRepository from "../Data/Repositories/Document";
+import Server from "../Server";
+import {serve_documents} from "../Server/Transport" under transport;
+import {info, error} from "../flat_log" under log;
+import {configure_document_cache} from "../Server/Middleware/Cache" under caching;
+import uni_string from "uni_string";
+
+export fn start() -> int {
+    const let configured = new Config();
+    if configured.isErr() {
+        const let error = configured.unwrapErr();
+        const let text = error.render();
+        log.error(`Invalid configuration: {text}`);
+        return 1;
+    };
+    const let config = $configured.expect("Missing configuration");
+    const let opened = new Connection(config.path);
+    if opened.isErr() {
+        const let error = opened.unwrapErr();
+        const let text = error.render();
+        log.error(`Database startup failed: {text}`);
+        return 1;
+    };
+    const let connection = $opened.expect("Missing database connection");
+    // Verify the required table before accepting traffic. Never create a new
+    // database in response to an error opening an existing one.
+    const let checked = run connection.table();
+    if checked.isErr() { log.error(`Missing or unreadable documents table`); return 1; };
+    const let repository = new DocumentRepository($connection);
+    caching.configure_document_cache();
+    const let server = new Server(repository);
+    const int port = config.port;
+    const int count = config.maxConnections;
+    log.info(`Document service starting on 127.0.0.1:{port}`);
+    const int status = run transport.serve_documents(server, port, count);
+    if status != 0 { log.error(`Document listener failed`); }
+    else { log.info(`Document service stopped`); };
+    return status;
+};

@@ -1,0 +1,7 @@
+.needs <std>
+
+import {start} from "./App" under app;
+
+fn main() -> int {
+    return app.start();
+};
