@@ -1,0 +1,71 @@
+.needs <std>
+import {resultWrapper, accept, reject} from "Utils/result" under result;
+import Table from "../../aflat_db/Table";
+import Database from "../../aflat_db";
+import RecordId from "../../aflat_db/Record";
+import DocumentHead from "./DocumentKey";
+import {store_head, find_head_id, decode_head} from "./DocumentKey" under dindex;
+import unordered_map from "Collections/unordered_map";
+import uni_string from "uni_string";
+import Error from "Utils/Error";
+import {valid_key} from "../../Server/Validation" under validate;
+
+// Called once under exclusive file ownership, before the HTTP listener starts.
+// Replaying the log validates each key's revision sequence and repairs a head
+// left behind by a completed append whose pointer update did not complete.
+export async fn rebuild_document_heads(Database database, Table history, Table heads) -> bool! {
+    const let latest = new unordered_map::<uni_string, DocumentHead>();
+    const let scan = history.scan();
+    while true {
+        const let next = await scan.next();
+        if next.isNone() break;
+        const let record = next.expect("Missing revision record");
+        const let key = record.row.get(0)!.asText()!;
+        const int version = record.row.get(1)!.asInt()!;
+        if !validate.valid_key(key) return new Error("Invalid key in revision history");
+        mutable int previous = 0;
+        match latest.get(key) {
+            Some(head) => previous = head.version,
+            None => {}
+        };
+        if (previous == 2147483647) | (version != previous + 1) {
+            return new Error("Invalid document revision history");
+        };
+        const let head = new DocumentHead(version, record.pageId, record.slotId);
+        latest.set(key, $head);
+    };
+
+    // Do not silently accept duplicate, orphaned, or unindexed head rows.
+    const let seen = new unordered_map::<uni_string, bool>();
+    const let existing = heads.scan();
+    while true {
+        const let next = await existing.next();
+        if next.isNone() break;
+        const let record = next.expect("Missing head record");
+        const let key = record.row.get(0)!.asText()!;
+        if latest.get(key).isNone() return new Error("Index key has no revision history");
+        const let current = dindex.decode_head(record.row)!;
+        const let expected = latest.get(key).expect("Missing revision history");
+        if current.version > expected.version {
+            return new Error("Document head is newer than readable revision history");
+        };
+        if seen.get(key).isSome() return new Error("Duplicate document head");
+        seen.set(key, true);
+        const let lookup = (await database.table(new uni_string("document_heads")))!;
+        const let indexed = (await dindex.find_head_id(lookup, key))!;
+        if indexed.isNone() return new Error("Document head is absent from its index");
+        const let id = indexed.expect("Missing head ID");
+        if (id.pageId != record.pageId) | (id.slotId != record.slotId) {
+            return new Error("Document index references the wrong head row");
+        };
+    };
+    const let names = latest.keys();
+    foreach name in names {
+        const let head = latest.get(name).expect("Missing latest revision");
+        const let location = new RecordId(head.page, head.slot);
+        const let lookup = (await database.table(new uni_string("document_heads")))!;
+        const let writer = (await database.table(new uni_string("document_heads")))!;
+        const let stored = (await dindex.store_head(lookup, writer, name, head.version, location))!;
+    };
+    return true;
+};

@@ -1,0 +1,71 @@
+.needs <std>
+import {resultWrapper, accept, reject} from "Utils/result" under result;
+import {Some, None} from "Utils/option" under opt;
+import option from "Utils/option";
+import RecordId from "../../aflat_db/Record";
+import Table from "../../aflat_db/Table";
+import Row from "../../aflat_db/Row";
+import {Text, Int, Long} from "../../aflat_db/DBValue" under values;
+import uni_string from "uni_string";
+import Error from "Utils/Error";
+
+export fn index_error_is(immutable Error error, const adr expected) -> bool {
+    const let rendered = error.render();
+    const let message = new uni_string(rendered.cstr());
+    const let expected_message = new uni_string(expected);
+    if message.equals(expected_message) return true;
+    const let qualified = `Error: {expected_message}`;
+    return message.equals(qualified);
+};
+
+class DocumentHead {
+    int version = version;
+    i64 page = page;
+    u32 slot = slot;
+    fn init(int version, i64 page, u32 slot) -> Self { return my; };
+};
+
+export async fn find_head_id(Table heads, immutable uni_string key) -> option::<RecordId>! {
+    const let name = new uni_string("document_key");
+    const let value = values.Text(key.clone());
+    const let found = await heads.findByIndex(name, value);
+    if found.isOk() return opt.Some($found.expect("Missing indexed record ID"));
+    const let error = $found.unwrapErr();
+    if index_error_is(error, "Key not found in index") return opt.None::<RecordId>();
+    // The storage API currently uses Error for misses and I/O errors alike.
+    // Only the explicit miss may be treated as an absent document.
+    return $error;
+};
+
+export fn decode_head(immutable Row row) -> DocumentHead! {
+    const int version = row.get(1)!.asInt()!;
+    const i64 page = row.get(2)!.asLong()!;
+    const i64 slot = row.get(3)!.asLong()!;
+    if (version < 1) | (page < #1) | (slot < #0) | (slot > #4294967295) {
+        return new Error("Invalid document index pointer");
+    };
+    const u32 slot_id = (slot as u32)!;
+    return new DocumentHead(version, page, slot_id);
+};
+
+// findByIndex advances the table's index-vector iterator. Keep lookup and
+// writes on separate freshly opened handles so insert cannot skip maintenance.
+export async fn store_head(Table heads, Table writer, immutable uni_string key, int version,
+                           immutable RecordId location) -> bool! {
+    const let found = (await find_head_id(heads, key))!;
+    const i64 slot = location.slotId;
+    const let row = new Row([
+        values.Text(key.clone()), values.Int(version),
+        values.Long(location.pageId), values.Long(slot)
+    ]);
+    if found.isNone() {
+        const let inserted = (await writer.insert(row))!;
+    } else {
+        const let id = found.expect("Missing head record ID");
+        const let existing = (await writer.read(id))!;
+        const let current = decode_head(existing)!;
+        if (current.version == version) & (current.page == location.pageId) & (current.slot == location.slotId) return true;
+        const let updated = (await writer.update(id, row))!;
+    };
+    return true;
+};

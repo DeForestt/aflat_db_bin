@@ -33,6 +33,13 @@ export fn start() -> int {
     // database in response to an error opening an existing one.
     const let checked = run connection.table();
     if checked.isErr() { log.error(`Missing or unreadable documents table`); return 1; };
+    const let indexes = run connection.initialize_indexes();
+    if indexes.isErr() {
+        const let error = indexes.unwrapErr();
+        const let text = error.render();
+        log.error(`Document index initialization failed: {text}`);
+        return 1;
+    };
     const let repository = new DocumentRepository($connection);
     caching.configure_document_cache();
     const let server = new Server(repository);

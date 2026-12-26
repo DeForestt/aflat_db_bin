@@ -7,6 +7,11 @@ import {createDatabase, openDatabase} from "../aflat_db" under db;
 import {document_schema} from "./Schema/Document" under schema;
 import uni_string from "uni_string";
 import Error from "Utils/Error";
+import IndexSchema from "../aflat_db/Index";
+import {Text} from "../aflat_db/DBValue" under values;
+import {document_head_schema} from "./Schema/DocumentHead" under head_schema;
+import {index_error_is} from "./Indexes/DocumentKey" under dindex;
+import {rebuild_document_heads} from "./Indexes/Rebuild" under rebuild;
 
 private fn flock(int fd, int operation) -> int;
 
@@ -63,6 +68,37 @@ class Connection {
     async fn table() -> Table! {
         if !my.healthy return new Error("Database unavailable after a storage failure");
         return await my.database.table(new uni_string("documents"));
+    };
+    async fn heads() -> Table! {
+        if !my.healthy return new Error("Database unavailable after a storage failure");
+        return await my.database.table(new uni_string("document_heads"));
+    };
+
+    async fn initialize_indexes() -> bool! {
+        const let existing = await my.database.table(new uni_string("document_heads"));
+        if existing.isErr() {
+            if !dindex.index_error_is(existing.unwrapErr(), "Table not found") return $existing.unwrapErr();
+            const let created = (await my.database.createTable(head_schema.document_head_schema()))!;
+        };
+        const let heads = (await my.heads())!;
+        const let index_name = new uni_string("document_key");
+        const let empty = values.Text(new uni_string(""));
+        const let probe = await heads.findByIndex(index_name, empty);
+        if probe.isOk() return new Error("Invalid empty key in document index");
+        if dindex.index_error_is(probe.unwrapErr(), "Index not found on table") {
+            const let index = (await my.database.createIndex(
+                new uni_string("document_heads"),
+                new IndexSchema(new uni_string("document_key"), 0, true)))!;
+        } else if !dindex.index_error_is(probe.unwrapErr(), "Key not found in index") {
+            return $probe.unwrapErr();
+        };
+        // Reload after index creation/root changes; the earlier table object
+        // carries the metadata it was opened with.
+        const let indexed_heads = (await my.heads())!;
+        const let history = (await my.table())!;
+        const loan Database database = my.database;
+        const let rebuilt = (await rebuild.rebuild_document_heads(database, history, indexed_heads))!;
+        return my.sync();
     };
     fn poison() -> void { my.healthy = false; };
     fn sync() -> bool! {

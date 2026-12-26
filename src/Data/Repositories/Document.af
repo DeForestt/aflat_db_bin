@@ -8,6 +8,8 @@ import {Text, Int, Bool} from "../../aflat_db/DBValue" under values;
 import AsyncLock from "concurrency";
 import uni_string from "uni_string";
 import Error from "Utils/Error";
+import RecordId from "../../aflat_db/Record";
+import {find_head_id, decode_head, store_head} from "../Indexes/DocumentKey" under dindex;
 
 class DocumentRepository {
     private Connection connection = $connection;
@@ -15,7 +17,8 @@ class DocumentRepository {
     fn init(Connection &&connection) -> Self { return my; };
 
     // All access shares this lock, including every await between the version
-    // check and durable write. Returned snapshots have independent ownership.
+    // check, history append, index update and durable write. Returned snapshots
+    // have independent ownership.
     async fn read(immutable uni_string key) -> Document! {
         const let guard = await my.gate.guard();
         const let table = (await my.connection.table())!;
@@ -23,24 +26,28 @@ class DocumentRepository {
     };
 
     private async fn find(Table table, immutable uni_string key) -> Document! {
-        mutable Document latest = new Document(key.clone(), 0, true, new uni_string("{}"));
-        const let scan = table.scan();
-        while true {
-            const let next = await scan.next();
-            if next.isNone() break;
-            const let record = next.expect("Missing document record");
-            const let stored_key = record.row.get(0)!.asText()!;
-            if !stored_key.equals(key) continue;
-            const int version = record.row.get(1)!.asInt()!;
-            const bool deleted = record.row.get(2)!.asBool()!;
-            const let body = record.row.get(3)!.asText()!;
-            if version != latest.version + 1 {
-                my.connection.poison();
-                return new Error("Invalid document revision history");
-            };
-            latest = new Document(key.clone(), version, deleted, body.clone());
+        const let heads = (await my.connection.heads())!;
+        const let found = (await dindex.find_head_id(heads, key))!;
+        if found.isNone() return new Document(key.clone(), 0, true, new uni_string("{}"));
+        const let head_id = found.expect("Missing document head ID");
+        const let head_row = (await heads.read(head_id))!;
+        const let head_key = head_row.get(0)!.asText()!;
+        if !head_key.equals(key) {
+            my.connection.poison();
+            return new Error("Document key index references the wrong key");
         };
-        return $latest;
+        const let head = dindex.decode_head(head_row)!;
+        const let location = new RecordId(head.page, head.slot);
+        const let row = (await table.read(location))!;
+        const let stored_key = row.get(0)!.asText()!;
+        const int version = row.get(1)!.asInt()!;
+        const bool deleted = row.get(2)!.asBool()!;
+        const let body = row.get(3)!.asText()!;
+        if !stored_key.equals(key) | (version != head.version) {
+            my.connection.poison();
+            return new Error("Document index does not match revision history");
+        };
+        return new Document(key.clone(), version, deleted, body.clone());
     };
 
     // operation: 0=create, 1=replace, 2=delete. Tombstones retain revisions so
@@ -68,6 +75,24 @@ class DocumentRepository {
         if inserted.isErr() {
             my.connection.poison();
             return new Error("Storage write failed; write outcome is uncertain");
+        };
+        const let location = $inserted.expect("Missing appended revision ID");
+        const let opened_heads = await my.connection.heads();
+        if opened_heads.isErr() {
+            my.connection.poison();
+            return new Error("Cannot open index after append; write outcome is uncertain");
+        };
+        const let heads = $opened_heads.expect("Missing head table");
+        const let opened_writer = await my.connection.heads();
+        if opened_writer.isErr() {
+            my.connection.poison();
+            return new Error("Cannot open index writer after append; write outcome is uncertain");
+        };
+        const let writer = $opened_writer.expect("Missing head writer");
+        const let indexed = await dindex.store_head(heads, writer, key, version, location);
+        if indexed.isErr() {
+            my.connection.poison();
+            return new Error("Index update failed; write outcome is uncertain");
         };
         const let synced = my.connection.sync()!;
         const let document = new Document(key.clone(), version, deleted, content.clone());

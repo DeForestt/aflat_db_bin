@@ -1,0 +1,16 @@
+.needs <std>
+import TableSchema, ColumnSchema from "../../aflat_db/Schemas";
+import IndexSchema from "../../aflat_db/Index";
+import {Text, Int, Long} from "../../aflat_db/Schemas/Types" under types;
+import vector from "Collections/Vector";
+import uni_string from "uni_string";
+
+// Derived data: the immutable revision log remains the source of truth.
+export fn document_head_schema() -> TableSchema {
+    return new TableSchema(new uni_string("document_heads"), [
+        new ColumnSchema(new uni_string("key"), types.Text(), false),
+        new ColumnSchema(new uni_string("version"), types.Int(), false),
+        new ColumnSchema(new uni_string("page"), types.Long(), false),
+        new ColumnSchema(new uni_string("slot"), types.Long(), false)
+    ], new vector::<IndexSchema>());
+};

@@ -122,8 +122,25 @@ as end-of-scan, so this version cannot promise detection of every damaged page.
 Use backups; durable transactions and corruption-aware scans require storage
 library work before relying on this for critical data.
 
-There are no secondary indexes or compaction yet. Uncached reads scan revision history,
-and storage grows with every mutation. Limits: 32 active connections, 8192 bytes
+Document keys have a persistent, unique B-tree index on the derived
+`document_heads` table. Each head points to the latest revision in the immutable
+`documents` history table, including tombstones. Uncached reads use the index
+and fetch that revision directly; they no longer scan all history. Writes
+update history and the head under the same async lock, then sync before replying.
+
+Before accepting traffic, startup scans history once, validates per-key revision
+sequences and reconciles head pointers. Existing history-only databases are
+migrated automatically. A complete history append whose pointer was not updated
+can be reconciled; this does not provide recovery from partially written pages.
+A head newer than readable history, orphaned keys, duplicate heads, and index
+lookup errors cause startup to fail rather than silently returning old data.
+
+There are no indexes or query endpoints for fields inside JSON documents yet,
+and there is no history compaction. Writes still use the storage library's heap
+insertion path, and startup requires time and memory proportional to history
+and distinct keys respectively. Storage grows with every mutation.
+
+Limits: 32 active connections, 8192 bytes
 per complete HTTP request, 4096 header bytes, and separate five-second request
 receive and response send deadlines. Idle clients are closed. Request limits do
 not impose a deadline on a database operation already in progress.
@@ -138,7 +155,8 @@ not impose a deadline on a database operation already in progress.
 | `src/Models/Document` | Owned snapshots and request entity |
 | `src/Data` | Database lifecycle, file ownership, sync and failure state |
 | `src/Data/Schema` | Persistent row schema |
-| `src/Data/Repositories` | Serialized reads and conditional mutations |
+| `src/Data/Repositories` | Serialized indexed reads and conditional mutations |
+| `src/Data/Indexes` | Native key lookup, head updates and startup reconciliation |
 | `src/Auth` | Authentication and request checks before deserialization |
 | `src/Server` | Route registration, handlers, responses and bounded transport |
 | `src/Server/Middleware` | Logging hooks and bounded caching with write invalidation |
@@ -151,6 +169,11 @@ aflat test
 python3 test/http_e2e.py
 aflat -c test/config-fixture.aflat.cfg build -o ./bin/config-fixture
 python3 test/configuration_e2e.py
+aflat -c test/history-fixture.aflat.cfg build -o ./bin/history-fixture
+python3 test/index_e2e.py
+# File-only index verification (no local sockets required):
+aflat -c test/index-storage.aflat.cfg build -o ./bin/index-storage
+python3 test/index_storage.py
 ```
 
 The validation tests can also run without resolving registry requirements:
@@ -164,6 +187,8 @@ It also checks authenticated cache hits, ETag preservation, invalidation after
 updates/deletes, overlapping read/write cache fills, request logs, and omission
 of credentials and document bodies from logs.
 The configuration suite checks `.env` fallback, process overrides, validation,
-log-level selection and stable authentication after editing `.env`.
+log-level selection and stable authentication after editing `.env`. The index
+suite forces B-tree splits and reopens the database, migrates a history-only
+fixture, and reconciles deliberately stale/missing head pointers.
 `AFLAT_DB_MAX_CONNECTIONS` optionally bounds accepted connections for a finite
 server run; it is unset in normal use.

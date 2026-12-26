@@ -1,0 +1,92 @@
+.needs <std>
+.needs <asm.gs>
+import {resultWrapper, accept, reject} from "Utils/result" under result;
+import Database from "../../aflat_db";
+import Table from "../../aflat_db/Table";
+import {createDatabase, openDatabase} from "../../aflat_db" under db;
+import {document_schema} from "../../Data/Schema/Document" under schema;
+import Row from "../../aflat_db/Row";
+import {Text, Int, Long, Bool} from "../../aflat_db/DBValue" under values;
+import {getEnvVar} from "../../dotenv" under env;
+import uni_string from "uni_string";
+import Error from "Utils/Error";
+
+private fn setting(const adr name) -> uni_string {
+    const let key = new uni_string(name);
+    return env.getEnvVar(key).or(new uni_string(""));
+};
+private fn open_fixture(immutable uni_string path, bool append) -> Database! {
+    if append return run db.openDatabase(path.cstr());
+    return run db.createDatabase(path.cstr());
+};
+private fn fixture_table(Database database, bool append) -> Table! {
+    if append return run database.table(new uni_string("documents"));
+    return run database.createTable(schema.document_schema());
+};
+private fn write_revision(Table table, immutable uni_string key, int version,
+                          bool deleted, immutable uni_string body) -> bool! {
+    const let row = new Row([
+        values.Text(key.clone()), values.Int(version),
+        values.Bool(deleted), values.Text(body.clone())
+    ]);
+    const let inserted = (run table.insert(row))!;
+    return true;
+};
+private fn make_head_newer_than_history(Database database) -> bool! {
+    const let lookup = (run database.table(new uni_string("document_heads")))!;
+    const let index_name = new uni_string("document_key");
+    const let key = new uni_string("legacy");
+    const let value = values.Text(key.clone());
+    const let id = (run lookup.findByIndex(index_name, value))!;
+    const let old = (run lookup.read(id))!;
+    const i64 page = old.get(2)!.asLong()!;
+    const i64 slot = old.get(3)!.asLong()!;
+    const let row = new Row([
+        values.Text(key.clone()), values.Int(999), values.Long(page), values.Long(slot)
+    ]);
+    const let writer = (run database.table(new uni_string("document_heads")))!;
+    const let updated = (run writer.update(id, row))!;
+    return true;
+};
+private fn populate() -> bool! {
+    const let path = setting("AFLAT_DB_PATH");
+    if path.len() == 0 return new Error("Missing fixture path");
+    const let mode = setting("FIXTURE_MODE");
+    const bool append = (mode == `append`) | (mode == `ahead`);
+    const let database = open_fixture(path, append)!;
+    const let table = fixture_table(database, append)!;
+    const let legacy = new uni_string("legacy");
+    const let gone = new uni_string("gone");
+    const let empty = new uni_string("{}");
+    if mode == `ahead` {
+        const let corrupted = make_head_newer_than_history(database)!;
+    } else if append {
+        const let body = new uni_string("{\"reconciled\":true}");
+        const let new_key = new uni_string("new_from_history");
+        const let one = write_revision(table, legacy, 3, false, body)!;
+        const let two = write_revision(table, gone, 3, false, body)!;
+        const let three = write_revision(table, new_key, 1, false, body)!;
+    } else {
+        const let original = new uni_string("{\"legacy\":true}");
+        const let one = write_revision(table, legacy, 1, false, empty)!;
+        const let two = write_revision(table, legacy, 2, false, original)!;
+        const let three = write_revision(table, gone, 1, false, empty)!;
+        const let four = write_revision(table, gone, 2, true, empty)!;
+        for int i = 0; i < 80; i++ {
+            const let key = `legacy_{i}_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`;
+            const let stored = write_revision(table, key, 1, false, original)!;
+        };
+    };
+    const int fd = sys_open(path.cstr(), #2, #0);
+    if fd < 0 return new Error("Cannot sync fixture");
+    const int synced = sys_fsync(fd);
+    sys_close(fd);
+    database.close();
+    return synced == 0;
+};
+fn main() -> int {
+    const let outcome = populate();
+    if outcome.isErr() return 1;
+    if !outcome.expect("Fixture failed") return 1;
+    return 0;
+};

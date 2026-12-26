@@ -1,0 +1,84 @@
+.needs <std>
+import {resultWrapper, accept, reject} from "Utils/result" under result;
+import Connection from "../Data";
+import DocumentRepository from "../Data/Repositories/Document";
+import {getEnvVar} from "../dotenv" under env;
+import uni_string from "uni_string";
+import Error from "Utils/Error";
+import {print} from "io" under io;
+
+private fn setting(const adr name) -> uni_string {
+    const let key = new uni_string(name);
+    return env.getEnvVar(key).or(new uni_string(""));
+};
+private fn repository(immutable uni_string path) -> DocumentRepository! {
+    const let connection = (new Connection(path))!;
+    const let initialized = (run connection.initialize_indexes())!;
+    return new DocumentRepository($connection);
+};
+private fn create_many(immutable uni_string path) -> bool! {
+    const let store = repository(path)!;
+    const let body = new uni_string("{}");
+    for int i = 0; i < 140; i++ {
+        const let key = `k{i}_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`;
+        const let made = (run store.mutate(key, body, 0, 0))!;
+        if made.status != 201 return new Error("Indexed create failed");
+    };
+    const let key = new uni_string("k0_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+    const let updated = (run store.mutate(key, body, 1, 1))!;
+    if updated.status != 200 return new Error("Indexed update failed");
+    const let removed = (run store.mutate(key, body, 2, 2))!;
+    if removed.status != 200 return new Error("Indexed tombstone failed");
+    const let recreated = (run store.mutate(key, body, 0, 0))!;
+    if recreated.document.version != 4 return new Error("Index lost tombstone revision");
+    return true;
+};
+private fn check_many(immutable uni_string path) -> bool! {
+    const let store = repository(path)!;
+    for int i = 0; i < 140; i++ {
+        const let key = `k{i}_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`;
+        const let document = (run store.read(key))!;
+        const int expected = if i == 0 4 else 1;
+        if document.deleted | (document.version != expected) return new Error("Indexed reopen lost a revision");
+    };
+    return true;
+};
+private fn check_legacy(immutable uni_string path, int expected, bool reconciled) -> bool! {
+    const let store = repository(path)!;
+    const let legacy = new uni_string("legacy");
+    const let gone = new uni_string("gone");
+    const let first = (run store.read(legacy))!;
+    const let second = (run store.read(gone))!;
+    if first.version != expected return new Error("Legacy head has wrong revision");
+    if second.version != expected return new Error("Legacy tombstone has wrong revision");
+    if reconciled {
+        if second.deleted return new Error("Reconciliation lost recreated document");
+        const let added_key = new uni_string("new_from_history");
+        const let added = (run store.read(added_key))!;
+        if added.deleted | (added.version != 1) return new Error("Reconciliation lost missing head");
+    } else {
+        if !second.deleted return new Error("Migration lost tombstone");
+    };
+    return true;
+};
+private fn check_indexes() -> bool! {
+    const let path = setting("AFLAT_DB_PATH");
+    const let mode = setting("INDEX_TEST_MODE");
+    if path.len() == 0 return new Error("Missing index test path");
+    if mode == `legacy` return check_legacy(path, 2, false);
+    if mode == `reconcile` return check_legacy(path, 3, true);
+    const let created = create_many(path)!;
+    return check_many(path);
+};
+fn main() -> int {
+    const let outcome = check_indexes();
+    if outcome.isErr() {
+        const let error = outcome.unwrapErr();
+        const let text = error.render();
+        io.print(text.cstr()); io.print("\n");
+        return 1;
+    };
+    if !outcome.expect("Index verification failed") return 1;
+    io.print("PASS: native index storage verification\n");
+    return 0;
+};
